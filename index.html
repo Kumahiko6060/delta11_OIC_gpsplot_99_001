@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>OIC DELTA11</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@900&display=swap');
+        body { margin: 0; background: #000; color: #fff; font-family: 'Roboto Condensed', sans-serif; overflow: hidden; height: 100dvh; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        #car_no_display { font-size: 15vw; line-height: 1; color: #00ffff; text-shadow: 0 0 20px rgba(0,255,255,0.5); position: fixed; top: 10%; }
+        #status_label { font-size: 8vw; color: #ff9500; text-align: center; width: 90%; margin-top: 20px; }
+        #gps_info { position: fixed; bottom: 20px; font-family: monospace; font-size: 4vw; color: #0f0; text-align: center; width: 100%; opacity: 0.7; }
+        #settings_modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); z-index: 6000; flex-direction: column; justify-content: center; align-items: center; }
+        .modal-content { width: 80%; background: #222; padding: 30px; border-radius: 15px; border: 1px solid #444; }
+        input { width: 100%; background: #000; color: #fff; border: 1px solid #444; padding: 15px; margin: 15px 0; border-radius: 8px; font-size: 20px; text-align: center; }
+        .btn { border: none; color: #fff; font-weight: 900; border-radius: 10px; font-size: 20px; padding: 20px; width: 100%; cursor: pointer; margin-top: 10px; }
+        #start_overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; z-index: 7000; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+    </style>
+</head>
+<body>
+
+<div id="start_overlay">
+    <div style="color:#00ffff; font-size:32px; font-weight:900; letter-spacing:5px; margin-bottom:40px;">Delta_#99</div>
+    <button id="connect_ble_btn" style="background:#4cd964; border:none; padding:30px 60px; font-size:24px; font-weight:900; border-radius:15px;">CONNECT M5</button>
+</div>
+
+<div id="car_no_display"># --</div>
+<div id="status_label">READY</div>
+<div id="gps_info">BLE: OFF | SPD: 0</div>
+
+<div style="position:fixed; bottom:120px; display:flex; gap:20px;">
+    <button onclick="document.getElementById('settings_modal').style.display='flex'" style="background:#333; color:#fff; border:none; padding:15px 30px; border-radius:8px; font-weight:bold;">SETTING</button>
+    <button onclick="if(confirm('RESET SYSTEM?')) location.reload()" style="background:#500; color:#fff; border:none; padding:15px 30px; border-radius:8px; font-weight:bold;">RESET</button>
+</div>
+
+<div id="settings_modal">
+    <div class="modal-content">
+        <div style="color:#bbb; font-size:14px;">CAR NUMBER</div>
+        <input type="text" id="input_car_no" value="00">
+        <button class="btn" style="background:#007aff;" id="btn_test">DATA TEST</button>
+        <button class="btn" style="background:#444;" id="btn_close">CLOSE</button>
+    </div>
+</div>
+
+<script>
+    const GOOGLE_SHEET_URL = "https://script.google.com/macros/s/AKfycbyuxDG7_tGmyJo6XD1Sce7-oHbusu6YpWBcDD2IU39Z-NuMoRGFi77RYNogTJNIXGC5/exec";
+    const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const CHARACTERISTIC_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+
+    // -------------------------------------------------------------
+    // Firebase Realtime Database URL
+    // -------------------------------------------------------------
+    const FIREBASE_URL = "https://gps-plot-8a10b-default-rtdb.asia-southeast1.firebasedatabase.app/cars/";
+
+    // D1をSFラインに設定
+    const FINISH_LINE = { p1: { lat: 34.914291, lng: 134.218833 }, p2: { lat: 34.914319, lng: 134.219196 } };
+    
+    // 旧D2〜D12をD1〜D11へリネームして格納
+    const ALL_GATES = [
+        { name: 'D1', p1: { lat: 34.916393, lng: 134.220440 }, p2: { lat: 34.916117, lng: 134.220171 } },
+        { name: 'D2', p1: { lat: 34.917099, lng: 134.222609 }, p2: { lat: 34.917011, lng: 134.222840 } },
+        { name: 'D3', p1: { lat: 34.920126, lng: 134.222990 }, p2: { lat: 34.920131, lng: 134.223353 } },
+        { name: 'D4', p1: { lat: 34.919439, lng: 134.224507 }, p2: { lat: 34.919518, lng: 134.224224 } },
+        { name: 'D5', p1: { lat: 34.914139, lng: 134.222517 }, p2: { lat: 34.914191, lng: 134.222271 } },
+        { name: 'D6', p1: { lat: 34.914497, lng: 134.221715 }, p2: { lat: 34.914457, lng: 134.222004 } },
+        { name: 'D7', p1: { lat: 34.914349, lng: 134.220233 }, p2: { lat: 34.914344, lng: 134.219966 } },
+        { name: 'D8', p1: { lat: 34.912552, lng: 134.220822 }, p2: { lat: 34.912431, lng: 134.221129 } },
+        { name: 'D9', p1: { lat: 34.912250, lng: 134.221847 }, p2: { lat: 34.912259, lng: 134.221556 } },
+        { name: 'D10', p1: { lat: 34.910519, lng: 134.220746 }, p2: { lat: 34.910864, lng: 134.220611 } },
+        { name: 'D11', p1: { lat: 34.911788, lng: 134.219091 }, p2: { lat: 34.911831, lng: 134.219421 } }
+    ];
+
+    let isRunning = false, lapStartTime = 0, lastLat = null, lastLng = null, lastTime = 0;
+    let currentMaxSpeed = 0; 
+    let currentGateSplits = {}, bestGateSplits = {}, passedGatesInCurrentLap = new Set();
+    let bleCharacteristic = null;
+
+    function formatTime(sec) {
+        if (sec === null || isNaN(sec) || sec < 0 || sec > 1000) return "--.--";
+        const totalMs = Math.round(sec * 1000);
+        const m = Math.floor(totalMs / 60000);
+        const s = ((totalMs % 60000) / 1000).toFixed(2).padStart(5, '0');
+        return `${m}:${s}`;
+    }
+
+    async function sendDataToSheet(data) {
+        data.car_no = document.getElementById('input_car_no').value;
+        data.timestamp = new Date().toLocaleTimeString();
+        try { fetch(GOOGLE_SHEET_URL, { method: "POST", mode: "no-cors", body: JSON.stringify(data) }); } catch(e) {}
+    }
+
+    function checkGateHybrid(p1, p2, gate, t1, t2) {
+        if (t1 <= 0) return null;
+        const u_b = (gate.p2.lat - gate.p1.lat) * (p2.lng - p1.lng) - (gate.p2.lng - gate.p1.lng) * (p2.lat - p1.lat);
+        if (u_b === 0) return null;
+        const ua = ((gate.p2.lng - gate.p1.lng) * (p1.lat - gate.p1.lat) - (gate.p2.lat - gate.p1.lat) * (p1.lng - gate.p1.lng)) / u_b;
+        const ub = ((p2.lng - p1.lng) * (p1.lat - gate.p1.lat) - (p2.lat - p1.lat) * (p1.lng - gate.p1.lng)) / u_b;
+        return (ua >= 0 && ua <= 1 && ub >= 0 && ub <= 1) ? t1 + (t2 - t1) * ua : null;
+    }
+
+    async function connectBLE() {
+        try {
+            const device = await navigator.bluetooth.requestDevice({
+                filters: [{ name: "M5_SUZUKA_PRO" }],
+                optionalServices: [SERVICE_UUID]
+            });
+            const server = await device.gatt.connect();
+            const service = await server.getPrimaryService(SERVICE_UUID);
+            bleCharacteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+            await bleCharacteristic.startNotifications();
+            bleCharacteristic.addEventListener('characteristicvaluechanged', handleBLEData);
+            document.getElementById('start_overlay').style.display = 'none';
+            document.getElementById('gps_info').innerText = "BLE: CONNECTED";
+            device.addEventListener('gattserverdisconnected', () => { location.reload(); });
+        } catch (error) { console.log(error); }
+    }
+
+    function handleBLEData(event) {
+        const value = new TextDecoder().decode(event.target.value);
+        const parts = value.trim().split(',');
+        const now = Date.now();
+
+        if (parts[0] === 'G') {
+            const lat = parseFloat(parts[1]);
+            const lng = parseFloat(parts[2]);
+            const speed = parseFloat(parts[3]);
+            document.getElementById('gps_info').innerText = `SPD: ${speed.toFixed(0)} (5Hz)`;
+
+            if (speed > currentMaxSpeed) currentMaxSpeed = speed;
+
+            // -------------------------------------------------------------
+            // 5HzのGPS生座標データをFirebaseへ最速送信 (PATCH)
+            // -------------------------------------------------------------
+            const carNo = document.getElementById('input_car_no').value;
+            const liveCoordinates = {
+                lat: lat,
+                lng: lng,
+                spd: speed,
+                ts: now
+            };
+
+            fetch(`${FIREBASE_URL}${carNo}.json`, {
+                method: "PATCH",
+                mode: "cors",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(liveCoordinates)
+            }).catch(e => console.log("Firebase Send Error:", e));
+            // -------------------------------------------------------------
+
+            if (!isRunning && speed > 30) {
+                isRunning = true;
+                document.getElementById('status_label').innerText = "TRANSMITTING";
+                document.getElementById('status_label').style.color = "#4cd964";
+            }
+
+            if (lastLat !== null && lastTime > 0) {
+                const p1 = { lat: lastLat, lng: lastLng }, p2 = { lat: lat, lng: lng };
+                
+                ALL_GATES.forEach((gate, idx) => {
+                    const cross = checkGateHybrid(p1, p2, gate, lastTime, now);
+                    if (cross && !passedGatesInCurrentLap.has(gate.name) && lapStartTime > 0) {
+                        passedGatesInCurrentLap.add(gate.name);
+                        const splitFromLapStart = cross - lapStartTime;
+                        currentGateSplits[gate.name] = splitFromLapStart;
+                        const best = bestGateSplits[gate.name];
+                        const diff = best ? (splitFromLapStart - best) / 1000 : null;
+                        
+                        let sendObj = { status: gate.name };
+                        sendObj['p' + (idx + 1)] = diff;
+                        
+                        sendDataToSheet(sendObj);
+                        document.getElementById('status_label').innerText = `${gate.name} ${diff !== null ? (diff <= 0 ? "" : "+") + diff.toFixed(2) : "--.--"}`;
+                    }
+                });
+
+                const lapCross = checkGateHybrid(p1, p2, FINISH_LINE, lastTime, now);
+                if (lapCross && (now - lapStartTime > 60000)) { 
+                    if (lapStartTime > 0) {
+                        const lapMs = lapCross - lapStartTime;
+                        const finalVMaxForSend = currentMaxSpeed;
+
+                        sendDataToSheet({ 
+                            status: "LAP", 
+                            lap_time: formatTime(lapMs / 1000), 
+                            v_max: finalVMaxForSend.toFixed(1) 
+                        });
+
+                        setTimeout(() => { 
+                            sendDataToSheet({ 
+                                status: "RESET", 
+                                p1:0,p2:0,p3:0,p4:0,p5:0,p6:0,p7:0,p8:0,p9:0,p10:0,p11:0 
+                            }); 
+                        }, 500);
+
+                        if (lapMs < (bestGateSplits['LAP'] || Infinity)) { 
+                            bestGateSplits = {...currentGateSplits}; bestGateSplits['LAP'] = lapMs; 
+                        }
+                    }
+                    lapStartTime = lapCross; currentGateSplits = {}; passedGatesInCurrentLap.clear();
+                    currentMaxSpeed = 0;
+                }
+            }
+            lastLat = lat; lastLng = lng; lastTime = now;
+        } else if (parts[0] === 'B') {
+            console.log("Bottom Speed Received:", parts[1], parts[2]);
+        }
+    }
+
+    document.getElementById('connect_ble_btn').onclick = connectBLE;
+
+    document.getElementById('btn_close').onclick = () => {
+        const carNum = document.getElementById('input_car_no').value;
+        localStorage.setItem("TSTS_CAR", carNum);
+        document.getElementById('car_no_display').innerText = "# " + carNum;
+        document.getElementById('settings_modal').style.display = 'none';
+    };
+
+    document.getElementById('btn_test').onclick = () => {
+        const r = () => parseFloat((Math.random() * 2.0 - 1.0).toFixed(2));
+        sendDataToSheet({ 
+            status: "TEST", lap_time: "1:42.50", v_max: "215.5",
+            p1: r(), p2: r(), p3: r(), p4: r(), p5: r(), p6: r(), p7: r(), p8: r(), p9: r(), p10: r(), p11: r()
+        });
+        document.getElementById('status_label').innerText = "DATA TEST SENT";
+    };
+    
+    window.onload = () => {
+        const car = localStorage.getItem("TSTS_CAR") || "9";
+        document.getElementById('input_car_no').value = car;
+        document.getElementById('car_no_display').innerText = "# " + car;
+    };
+</script>
+</body>
+</html>
